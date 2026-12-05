@@ -2,6 +2,7 @@ package com.conveyal.datatools.manager.models;
 
 import java.awt.geom.Rectangle2D;
 import java.io.Serializable;
+import java.util.Locale;
 
 /**
  * Created by landon on 9/22/17.
@@ -43,7 +44,7 @@ public class Bounds implements Serializable {
     }
 
     public String toTransitLandString() {
-        return String.format("%.6f,%.6f,%.6f,%.6f", west, south, east, north);
+        return String.format(Locale.ROOT, "%.6f,%.6f,%.6f,%.6f", west, south, east, north);
     }
 
     public String toVexString () {
