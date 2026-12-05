@@ -99,14 +99,9 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
         Persistence.feedSources.create(source);
         Persistence.externalFeedSourceProperties.create(
                 new ExternalFeedSourceProperty(source, "TRANSITLAND", "onestop_id", "f-test-transit"));
-        stubPage(0, """
-                [{
-                  "id": "mdb-3358",
-                  "provider": "TransMilenio",
-                  "source_info": {"producer_url": "https://example.test/different.zip"},
-                  "external_ids": [{"source": "tld", "external_id": "tld-f-test-transit"}]
-                }]
-                """);
+        stubPage(0, "[{\"id\":\"mdb-3358\",\"provider\":\"TransMilenio\","
+                + "\"source_info\":{\"producer_url\":\"https://example.test/different.zip\"},"
+                + "\"external_ids\":[{\"source\":\"tld\",\"external_id\":\"tld-f-test-transit\"}]}]");
 
         resource.importFeedsForProject(project, null);
         resource.importFeedsForProject(project, null);
@@ -149,13 +144,9 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
     }
 
     private static String feed(String id, String producer, String archive, boolean unstable) {
-        return """
-                {
-                  "id": "%s",
-                  "provider": "Catalog feed",
-                  "source_info": {"producer_url": "%s", "is_producer_url_unstable": %b},
-                  "latest_dataset": {"hosted_url": "%s"}
-                }
-                """.formatted(id, producer, unstable, archive);
+        return String.format("{\"id\":\"%s\",\"provider\":\"Catalog feed\","
+                        + "\"source_info\":{\"producer_url\":\"%s\",\"is_producer_url_unstable\":%b},"
+                        + "\"latest_dataset\":{\"hosted_url\":\"%s\"}}",
+                id, producer, unstable, archive);
     }
 }
