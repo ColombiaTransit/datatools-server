@@ -1,6 +1,7 @@
 package com.conveyal.datatools.manager.extensions.mobilitydatabase;
 
 import com.conveyal.datatools.common.utils.CloseableHttpURLConnection;
+import com.conveyal.datatools.manager.extensions.CatalogConfigurationException;
 import com.conveyal.datatools.manager.extensions.ExternalFeedResource;
 import com.conveyal.datatools.manager.models.Bounds;
 import com.conveyal.datatools.manager.models.ExternalFeedSourceProperty;
@@ -58,7 +59,10 @@ public class MobilityDatabaseFeedResource implements ExternalFeedResource {
     @Override
     public void importFeedsForProject(Project project, String authHeader) throws IOException {
         if (refreshToken == null || refreshToken.isBlank()) {
-            throw new IOException("Set MOBILITY_DATABASE_REFRESH_TOKEN on the Data Tools server before synchronizing.");
+            throw new CatalogConfigurationException(
+                    "Mobility Database sync is unavailable because its refresh token is missing. "
+                            + "Ask your Datatools administrator to set MOBILITY_DATABASE_REFRESH_TOKEN on the server "
+                            + "and redeploy it.");
         }
 
         String query = "?status=active&limit=" + PAGE_SIZE;

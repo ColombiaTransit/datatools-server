@@ -6,6 +6,7 @@ import com.conveyal.datatools.common.utils.aws.S3Utils;
 import com.conveyal.datatools.manager.DataManager;
 import com.conveyal.datatools.manager.auth.Auth0UserProfile;
 import com.conveyal.datatools.manager.auth.oidc.OidcController;
+import com.conveyal.datatools.manager.extensions.CatalogConfigurationException;
 import com.conveyal.datatools.manager.jobs.FetchProjectFeedsJob;
 import com.conveyal.datatools.manager.jobs.PublishProjectFeedsJob;
 import com.conveyal.datatools.manager.jobs.MergeFeedsJob;
@@ -336,6 +337,8 @@ public class ProjectController {
         if(DataManager.feedResources.containsKey(syncType)) {
             try {
                 DataManager.feedResources.get(syncType).importFeedsForProject(proj, req.headers("Authorization"));
+            } catch (CatalogConfigurationException e) {
+                logMessageAndHalt(req, HttpStatus.CONFLICT_409, e.getMessage());
             } catch (Exception e) {
                 logMessageAndHalt(req, 500, "An error occurred while trying to sync", e);
             }

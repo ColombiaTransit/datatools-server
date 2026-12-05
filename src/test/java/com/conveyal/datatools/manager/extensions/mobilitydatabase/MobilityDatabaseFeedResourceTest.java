@@ -2,6 +2,7 @@ package com.conveyal.datatools.manager.extensions.mobilitydatabase;
 
 import com.conveyal.datatools.DatatoolsTest;
 import com.conveyal.datatools.UnitTest;
+import com.conveyal.datatools.manager.extensions.CatalogConfigurationException;
 import com.conveyal.datatools.manager.models.Bounds;
 import com.conveyal.datatools.manager.models.ExternalFeedSourceProperty;
 import com.conveyal.datatools.manager.models.FeedSource;
@@ -60,6 +61,19 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
     void cleanUp() {
         if (catalog != null) catalog.stop();
         if (project != null) project.delete();
+    }
+
+    @Test
+    void reportsMissingRefreshTokenBeforeContactingCatalog() {
+        String api = "http://localhost:" + catalog.port() + "/v1";
+        for (String token : new String[]{null, "", " "}) {
+            MobilityDatabaseFeedResource unconfigured = new MobilityDatabaseFeedResource(api, token);
+            CatalogConfigurationException error = assertThrows(CatalogConfigurationException.class,
+                    () -> unconfigured.importFeedsForProject(project, null));
+            assertTrue(error.getMessage().contains("MOBILITY_DATABASE_REFRESH_TOKEN"));
+        }
+        assertTrue(catalog.getAllServeEvents().isEmpty());
+        assertTrue(project.retrieveProjectFeedSources().isEmpty());
     }
 
     @Test
