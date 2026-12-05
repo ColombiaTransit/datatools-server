@@ -32,6 +32,7 @@ class TransitLandFeedResourceTest extends UnitTest {
     private static final String FIRST_URL = "https://example.test/first.zip";
     private static final String MANUAL_URL = "https://example.test/manual.zip";
     private WireMockServer catalog;
+    private String catalogUrl;
     private Project project;
     private TransitLandFeedResource resource;
 
@@ -44,7 +45,8 @@ class TransitLandFeedResourceTest extends UnitTest {
     void setUp() {
         catalog = new WireMockServer(options().dynamicPort());
         catalog.start();
-        resource = new TransitLandFeedResource(catalog.baseUrl() + PATH, "sample-key");
+        catalogUrl = "http://localhost:" + catalog.port() + PATH;
+        resource = new TransitLandFeedResource(catalogUrl, "sample-key");
         project = new Project();
         project.bounds = new Bounds(new Rectangle2D.Double(-76, 10, 1, 1));
         Persistence.projects.create(project);
@@ -63,7 +65,7 @@ class TransitLandFeedResourceTest extends UnitTest {
         manual.url = new URL(MANUAL_URL);
         Persistence.feedSources.create(manual);
 
-        String next = catalog.baseUrl() + PATH + "?spec=gtfs&after=5";
+        String next = catalogUrl + "?spec=gtfs&after=5";
         stubFirstPage("{\"feeds\":[" + feed("f-first", FIRST_URL, "GTFS") + "],\"meta\":{\"next\":\"" + next + "\"}}");
         catalog.stubFor(get(urlPathEqualTo(PATH))
                 .withHeader("apikey", equalTo("sample-key"))
@@ -100,7 +102,7 @@ class TransitLandFeedResourceTest extends UnitTest {
 
     @Test
     void leavesTheProjectUntouchedWhenALaterPageFails() {
-        String next = catalog.baseUrl() + PATH + "?after=5";
+        String next = catalogUrl + "?after=5";
         stubFirstPage("{\"feeds\":[" + feed("f-first", FIRST_URL, "GTFS") + "],\"meta\":{\"next\":\"" + next + "\"}}");
         catalog.stubFor(get(urlPathEqualTo(PATH)).withQueryParam("after", equalTo("5"))
                 .willReturn(aResponse().withStatus(503)));
