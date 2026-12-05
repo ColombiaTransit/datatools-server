@@ -70,11 +70,32 @@ public class MobilityDatabaseFeedResource implements ExternalFeedResource {
         if (bounds != null) {
             if (!bounds.areValid()) throw new IOException("Invalid project bounding box.");
             query += String.format(Locale.ROOT,
-                    "&dataset_latitudes=%.6f,%.6f&dataset_longitudes=%.6f,%.6f&bounding_filter_method=partially_enclosed",
+                    "&dataset_latitudes=%.6f,%.6f&dataset_longitudes=%.6f,%.6f",
                     bounds.south, bounds.north, bounds.west, bounds.east);
         }
 
         String accessToken = getAccessToken();
+        Map<String, JsonNode> catalog;
+        if (bounds == null) {
+            catalog = readCatalog(query, accessToken);
+        } else {
+            // The upstream partial filter excludes feeds contained by the project.
+            catalog = readCatalog(query + "&bounding_filter_method=partially_enclosed", accessToken);
+            readCatalog(query + "&bounding_filter_method=completely_enclosed", accessToken)
+                    .forEach(catalog::putIfAbsent);
+            int candidates = catalog.size();
+            catalog.values().removeIf(feed -> !overlapsProject(feed, bounds));
+            LOG.info("Kept {} of {} Mobility Database entries within project {} bounds",
+                    catalog.size(), candidates, project.id);
+        }
+
+        // Read every page before making any catalog changes.
+        synchronized (Persistence.feedSources) {
+            applyCatalog(project, catalog);
+        }
+    }
+
+    private Map<String, JsonNode> readCatalog(String query, String accessToken) throws IOException {
         Map<String, JsonNode> catalog = new LinkedHashMap<>();
         for (int offset = 0; ; offset += PAGE_SIZE) {
             JsonNode page = request("/gtfs_feeds" + query + "&offset=" + offset, accessToken, null);
@@ -91,18 +112,7 @@ public class MobilityDatabaseFeedResource implements ExternalFeedResource {
                 throw new IOException("Mobility Database pagination did not advance.");
             }
         }
-
-        if (bounds != null) {
-            int candidates = catalog.size();
-            catalog.values().removeIf(feed -> !overlapsProject(feed, bounds));
-            LOG.info("Kept {} of {} Mobility Database entries within project {} bounds",
-                    catalog.size(), candidates, project.id);
-        }
-
-        // Read every page before making any catalog changes.
-        synchronized (Persistence.feedSources) {
-            applyCatalog(project, catalog);
-        }
+        return catalog;
     }
 
     private static boolean overlapsProject(JsonNode feed, Bounds project) {

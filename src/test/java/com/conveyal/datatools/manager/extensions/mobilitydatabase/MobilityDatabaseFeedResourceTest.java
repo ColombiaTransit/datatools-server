@@ -58,6 +58,7 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
         project = new Project();
         project.bounds = new Bounds(new Rectangle2D.Double(-76, 10, 1, 1));
         Persistence.projects.create(project);
+        stubPage(0, "completely_enclosed", "[]");
     }
 
     @AfterEach
@@ -141,8 +142,11 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
                 .replace(LOCAL_BOUNDS, wrongLatitudeBounds);
         String missingBounds = feed("mdb-missing", "https://example.test/missing.zip", "", false)
                 .replace(LOCAL_BOUNDS, "null");
-        stubPage(100, "[" + overlapsLongitudeOnly + "," + missingBounds + ","
-                + feed("mdb-local", ARCHIVE, "", false) + "]");
+        stubPage(100, "[" + overlapsLongitudeOnly + "," + missingBounds + "]");
+        String contained = feed("mdb-local", ARCHIVE, "", false)
+                .replace(LOCAL_BOUNDS, "{\"minimum_latitude\":10.2,\"maximum_latitude\":10.8,"
+                        + "\"minimum_longitude\":-75.8,\"maximum_longitude\":-75.2}");
+        stubPage(0, "completely_enclosed", "[" + contained + "]");
 
         resource.importFeedsForProject(project, null);
 
@@ -162,6 +166,10 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
     }
 
     private void stubPage(int offset, String response) {
+        stubPage(offset, "partially_enclosed", response);
+    }
+
+    private void stubPage(int offset, String method, String response) {
         catalog.stubFor(get(urlPathEqualTo(FEEDS))
                 .withHeader("Authorization", equalTo("Bearer sample-access"))
                 .withQueryParam("status", equalTo("active"))
@@ -169,7 +177,7 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
                 .withQueryParam("offset", equalTo(Integer.toString(offset)))
                 .withQueryParam("dataset_latitudes", equalTo("10.000000,11.000000"))
                 .withQueryParam("dataset_longitudes", equalTo("-76.000000,-75.000000"))
-                .withQueryParam("bounding_filter_method", equalTo("partially_enclosed"))
+                .withQueryParam("bounding_filter_method", equalTo(method))
                 .willReturn(okJson(response)));
     }
 
