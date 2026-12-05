@@ -2,6 +2,7 @@ package com.conveyal.datatools.manager.extensions.mobilitydatabase;
 
 import com.conveyal.datatools.DatatoolsTest;
 import com.conveyal.datatools.UnitTest;
+import com.conveyal.datatools.manager.extensions.CatalogConfigurationException;
 import com.conveyal.datatools.manager.models.Bounds;
 import com.conveyal.datatools.manager.models.ExternalFeedSourceProperty;
 import com.conveyal.datatools.manager.models.FeedSource;
@@ -33,6 +34,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MobilityDatabaseFeedResourceTest extends UnitTest {
     private static final String FEEDS = "/v1/gtfs_feeds";
     private static final String ARCHIVE = "https://example.test/first.zip";
+    private static final String LOCAL_BOUNDS =
+            "{\"minimum_latitude\":10.2,\"maximum_latitude\":11.2,"
+                    + "\"minimum_longitude\":-75.8,\"maximum_longitude\":-74.8}";
     private WireMockServer catalog;
     private MobilityDatabaseFeedResource resource;
     private Project project;
@@ -54,12 +58,26 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
         project = new Project();
         project.bounds = new Bounds(new Rectangle2D.Double(-76, 10, 1, 1));
         Persistence.projects.create(project);
+        stubPage(0, "completely_enclosed", "[]");
     }
 
     @AfterEach
     void cleanUp() {
         if (catalog != null) catalog.stop();
         if (project != null) project.delete();
+    }
+
+    @Test
+    void reportsMissingRefreshTokenBeforeContactingCatalog() {
+        String api = "http://localhost:" + catalog.port() + "/v1";
+        for (String token : new String[]{null, "", " "}) {
+            MobilityDatabaseFeedResource unconfigured = new MobilityDatabaseFeedResource(api, token);
+            CatalogConfigurationException error = assertThrows(CatalogConfigurationException.class,
+                    () -> unconfigured.importFeedsForProject(project, null));
+            assertTrue(error.getMessage().contains("MOBILITY_DATABASE_REFRESH_TOKEN"));
+        }
+        assertTrue(catalog.getAllServeEvents().isEmpty());
+        assertTrue(project.retrieveProjectFeedSources().isEmpty());
     }
 
     @Test
@@ -101,6 +119,7 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
                 new ExternalFeedSourceProperty(source, "TRANSITLAND", "onestop_id", "f-test-transit"));
         stubPage(0, "[{\"id\":\"mdb-3358\",\"provider\":\"TransMilenio\","
                 + "\"source_info\":{\"producer_url\":\"https://example.test/different.zip\"},"
+                + "\"bounding_box\":" + LOCAL_BOUNDS + ","
                 + "\"external_ids\":[{\"source\":\"tld\",\"external_id\":\"tld-f-test-transit\"}]}]");
 
         resource.importFeedsForProject(project, null);
@@ -108,6 +127,31 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
         assertEquals(1, project.retrieveProjectFeedSources().size());
         assertEquals(source.id, findByUrl(sourceUrl).id);
         assertEquals("mdb-3358", mobilityId(source));
+    }
+
+    @Test
+    void skipsUnverifiedCatalogMatchesAndContinuesPastAnOutOfAreaPage() throws IOException {
+        String farAwayBounds = "{\"minimum_latitude\":25.9,\"maximum_latitude\":26.1,"
+                + "\"minimum_longitude\":-97.6,\"maximum_longitude\":-97.3}";
+        String wrongLatitudeBounds = "{\"minimum_latitude\":25.9,\"maximum_latitude\":26.1,"
+                + "\"minimum_longitude\":-75.9,\"maximum_longitude\":-75.1}";
+        String outside = feed("mdb-us", "https://example.test/outside.zip", "", false)
+                .replace(LOCAL_BOUNDS, farAwayBounds);
+        stubPage(0, "[" + String.join(",", Collections.nCopies(100, outside)) + "]");
+        String overlapsLongitudeOnly = feed("mdb-other", "https://example.test/other.zip", "", false)
+                .replace(LOCAL_BOUNDS, wrongLatitudeBounds);
+        String missingBounds = feed("mdb-missing", "https://example.test/missing.zip", "", false)
+                .replace(LOCAL_BOUNDS, "null");
+        stubPage(100, "[" + overlapsLongitudeOnly + "," + missingBounds + "]");
+        String contained = feed("mdb-local", ARCHIVE, "", false)
+                .replace(LOCAL_BOUNDS, "{\"minimum_latitude\":10.2,\"maximum_latitude\":10.8,"
+                        + "\"minimum_longitude\":-75.8,\"maximum_longitude\":-75.2}");
+        stubPage(0, "completely_enclosed", "[" + contained + "]");
+
+        resource.importFeedsForProject(project, null);
+
+        assertEquals(1, project.retrieveProjectFeedSources().size());
+        assertEquals("mdb-local", mobilityId(findByUrl(ARCHIVE)));
     }
 
     @Test
@@ -122,6 +166,10 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
     }
 
     private void stubPage(int offset, String response) {
+        stubPage(offset, "partially_enclosed", response);
+    }
+
+    private void stubPage(int offset, String method, String response) {
         catalog.stubFor(get(urlPathEqualTo(FEEDS))
                 .withHeader("Authorization", equalTo("Bearer sample-access"))
                 .withQueryParam("status", equalTo("active"))
@@ -129,7 +177,7 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
                 .withQueryParam("offset", equalTo(Integer.toString(offset)))
                 .withQueryParam("dataset_latitudes", equalTo("10.000000,11.000000"))
                 .withQueryParam("dataset_longitudes", equalTo("-76.000000,-75.000000"))
-                .withQueryParam("bounding_filter_method", equalTo("partially_enclosed"))
+                .withQueryParam("bounding_filter_method", equalTo(method))
                 .willReturn(okJson(response)));
     }
 
@@ -146,7 +194,7 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
     private static String feed(String id, String producer, String archive, boolean unstable) {
         return String.format("{\"id\":\"%s\",\"provider\":\"Catalog feed\","
                         + "\"source_info\":{\"producer_url\":\"%s\",\"is_producer_url_unstable\":%b},"
-                        + "\"latest_dataset\":{\"hosted_url\":\"%s\"}}",
-                id, producer, unstable, archive);
+                        + "\"latest_dataset\":{\"hosted_url\":\"%s\",\"bounding_box\":%s}}",
+                id, producer, unstable, archive, LOCAL_BOUNDS);
     }
 }

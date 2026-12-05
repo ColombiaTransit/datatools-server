@@ -1,6 +1,7 @@
 package com.conveyal.datatools.manager.extensions.mobilitydatabase;
 
 import com.conveyal.datatools.common.utils.CloseableHttpURLConnection;
+import com.conveyal.datatools.manager.extensions.CatalogConfigurationException;
 import com.conveyal.datatools.manager.extensions.ExternalFeedResource;
 import com.conveyal.datatools.manager.models.Bounds;
 import com.conveyal.datatools.manager.models.ExternalFeedSourceProperty;
@@ -58,7 +59,10 @@ public class MobilityDatabaseFeedResource implements ExternalFeedResource {
     @Override
     public void importFeedsForProject(Project project, String authHeader) throws IOException {
         if (refreshToken == null || refreshToken.isBlank()) {
-            throw new IOException("Set MOBILITY_DATABASE_REFRESH_TOKEN on the Data Tools server before synchronizing.");
+            throw new CatalogConfigurationException(
+                    "Mobility Database sync is unavailable because its refresh token is missing. "
+                            + "Ask your Datatools administrator to set MOBILITY_DATABASE_REFRESH_TOKEN on the server "
+                            + "and redeploy it.");
         }
 
         String query = "?status=active&limit=" + PAGE_SIZE;
@@ -66,11 +70,32 @@ public class MobilityDatabaseFeedResource implements ExternalFeedResource {
         if (bounds != null) {
             if (!bounds.areValid()) throw new IOException("Invalid project bounding box.");
             query += String.format(Locale.ROOT,
-                    "&dataset_latitudes=%.6f,%.6f&dataset_longitudes=%.6f,%.6f&bounding_filter_method=partially_enclosed",
+                    "&dataset_latitudes=%.6f,%.6f&dataset_longitudes=%.6f,%.6f",
                     bounds.south, bounds.north, bounds.west, bounds.east);
         }
 
         String accessToken = getAccessToken();
+        Map<String, JsonNode> catalog;
+        if (bounds == null) {
+            catalog = readCatalog(query, accessToken);
+        } else {
+            // The upstream partial filter excludes feeds contained by the project.
+            catalog = readCatalog(query + "&bounding_filter_method=partially_enclosed", accessToken);
+            readCatalog(query + "&bounding_filter_method=completely_enclosed", accessToken)
+                    .forEach(catalog::putIfAbsent);
+            int candidates = catalog.size();
+            catalog.values().removeIf(feed -> !overlapsProject(feed, bounds));
+            LOG.info("Kept {} of {} Mobility Database entries within project {} bounds",
+                    catalog.size(), candidates, project.id);
+        }
+
+        // Read every page before making any catalog changes.
+        synchronized (Persistence.feedSources) {
+            applyCatalog(project, catalog);
+        }
+    }
+
+    private Map<String, JsonNode> readCatalog(String query, String accessToken) throws IOException {
         Map<String, JsonNode> catalog = new LinkedHashMap<>();
         for (int offset = 0; ; offset += PAGE_SIZE) {
             JsonNode page = request("/gtfs_feeds" + query + "&offset=" + offset, accessToken, null);
@@ -87,11 +112,22 @@ public class MobilityDatabaseFeedResource implements ExternalFeedResource {
                 throw new IOException("Mobility Database pagination did not advance.");
             }
         }
+        return catalog;
+    }
 
-        // Read every page before making any catalog changes.
-        synchronized (Persistence.feedSources) {
-            applyCatalog(project, catalog);
-        }
+    private static boolean overlapsProject(JsonNode feed, Bounds project) {
+        JsonNode bbox = feed.path("latest_dataset").path("bounding_box");
+        if (bbox.isMissingNode() || bbox.isNull()) bbox = feed.path("bounding_box");
+
+        double south = bbox.path("minimum_latitude").asDouble(Double.NaN);
+        double north = bbox.path("maximum_latitude").asDouble(Double.NaN);
+        double west = bbox.path("minimum_longitude").asDouble(Double.NaN);
+        double east = bbox.path("maximum_longitude").asDouble(Double.NaN);
+
+        return south >= -90 && north <= 90 && south <= north
+                && west >= -180 && east <= 180 && west <= east
+                && south <= project.north && north >= project.south
+                && west <= project.east && east >= project.west;
     }
 
     private String getAccessToken() throws IOException {
