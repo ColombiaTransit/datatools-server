@@ -26,6 +26,7 @@ import com.conveyal.datatools.manager.controllers.api.ServerController;
 import com.conveyal.datatools.manager.controllers.api.StatusController;
 import com.conveyal.datatools.manager.controllers.api.UserController;
 import com.conveyal.datatools.manager.extensions.ExternalFeedResource;
+import com.conveyal.datatools.manager.extensions.mobilitydatabase.MobilityDatabaseFeedResource;
 import com.conveyal.datatools.manager.extensions.mtc.MtcFeedResource;
 import com.conveyal.datatools.manager.extensions.transitfeeds.TransitFeedsFeedResource;
 import com.conveyal.datatools.manager.extensions.transitland.TransitLandFeedResource;
@@ -509,6 +510,11 @@ public class DataManager {
         if (isExtensionEnabled("transitland")) {
             LOG.info("Registering TransitLand Resource");
             registerExternalResource(new TransitLandFeedResource());
+        }
+
+        if (isExtensionEnabled("mobilitydatabase")) {
+            LOG.info("Registering Mobility Database Resource");
+            registerExternalResource(new MobilityDatabaseFeedResource());
         }
 
         if (isExtensionEnabled("transitfeeds")) {

@@ -111,6 +111,22 @@ class TransitLandFeedResourceTest extends UnitTest {
         assertTrue(project.retrieveProjectFeedSources().isEmpty());
     }
 
+    @Test
+    void skipsFeedAlreadyImportedFromMobilityDatabase() throws IOException {
+        FeedSource imported = new FeedSource("Imported from Mobility Database");
+        imported.projectId = project.id;
+        imported.url = new URL(MANUAL_URL);
+        Persistence.feedSources.create(imported);
+        Persistence.externalFeedSourceProperties.create(
+                new ExternalFeedSourceProperty(imported, "MOBILITYDATABASE", "transitland_onestop_id", "f-linked"));
+
+        stubFirstPage("{\"feeds\":[" + feed("f-linked", FIRST_URL, "GTFS") + "]}");
+        resource.importFeedsForProject(project, null);
+
+        assertEquals(1, project.retrieveProjectFeedSources().size());
+        assertEquals(imported.id, findByUrl(MANUAL_URL).id);
+    }
+
     private void stubFirstPage(String response) {
         catalog.stubFor(get(urlPathEqualTo(PATH))
                 .withHeader("apikey", equalTo("sample-key"))

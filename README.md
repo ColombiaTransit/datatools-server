@@ -13,6 +13,40 @@ Note: `dev` branch docs can be found [here](http://conveyal-data-tools.readthedo
 ## Docker Image
 The easiest way to get `datatools-server` running is to use the provided `Dockerfile` and `docker-compose.yml`. The `docker-compose.yml` includes both database servers that are needed. Edit the supplied configurations in the `configurations` directory to ensure the server starts correctly. Once this is done running `docker-compose up` will start Datatools and all required database servers.
 
+## Enable Mobility Database synchronization
+
+The Mobility Database extension is disabled by default. It imports active
+GTFS feed sources from the catalog. Set the project's geographic bounds to
+limit the sync to feeds whose coverage intersects the project area. Without
+bounds, the sync queries the full active GTFS catalog.
+
+1. Sign in to [Mobility Database](https://mobilitydatabase.org/) and copy the
+   refresh token from **Account Details**. Datatools exchanges it for an access
+   token when it synchronizes. See the [Mobility Database API setup guide](https://github.com/MobilityData/mobility-feed-api/blob/main/README.md#registering-for-an-account).
+2. In the active `server.yml`, add `mobilitydatabase` under the existing
+   `extensions` section.
+
+   ```yaml
+   extensions:
+     mobilitydatabase:
+       enabled: true
+   ```
+
+   The container reads `/config/server.yml`. With this repository's Compose
+   file, edit `configurations/default/server.yml` on the host. For the
+   [Datatools UI stack](https://github.com/ColombiaTransit/datatools-ui#server-configuration-volume),
+   update the active file in the `dt-server-config` volume.
+3. Set `MOBILITY_DATABASE_REFRESH_TOKEN` in the `datatools-server` process
+   environment. The Compose file passes it through from the shell or the
+   stack environment. Keep the token out of `server.yml` and version control.
+4. Recreate the server container to load the configuration and environment.
+   With this repository's Compose file, run
+   `docker compose up -d --force-recreate datatools-server`. The server log
+   should show `Registering Mobility Database Resource`.
+5. With a UI build that supports the extension, sign in with project edit
+   access and select **Actions → Sync from Mobility Database** on the project
+   page. Check the project's feed list after the sync completes.
+
 ## OIDC login preview
 
 The server has an opt-in OpenID Connect mode. It uses a Datatools session
