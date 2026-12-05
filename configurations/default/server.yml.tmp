@@ -65,8 +65,9 @@ modules:
           normalizeSpace: true
 extensions:
   transitland:
+    # Set TRANSITLAND_API_KEY in the server process environment to enable synchronization.
     enabled: true
-    api: https://transit.land/api/v1/feeds
+    api: https://transit.land/api/v2/rest/feeds
   transitfeeds:
     enabled: true
     api: http://api.transitfeeds.com/v1/getFeeds

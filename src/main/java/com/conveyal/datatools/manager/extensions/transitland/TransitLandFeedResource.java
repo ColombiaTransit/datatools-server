@@ -9,33 +9,45 @@ import com.conveyal.datatools.manager.models.FeedSource;
 import com.conveyal.datatools.manager.models.FeedVersion;
 import com.conveyal.datatools.manager.models.Project;
 import com.conveyal.datatools.manager.persistence.Persistence;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.conveyal.datatools.manager.utils.json.JsonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.lang.reflect.Field;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
+import java.net.URI;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 
 import static com.conveyal.datatools.manager.models.ExternalFeedSourceProperty.constructId;
 
-/**
- * Created by demory on 3/31/16.
- */
-
 public class TransitLandFeedResource implements ExternalFeedResource {
+    private static final Logger LOG = LoggerFactory.getLogger(TransitLandFeedResource.class);
+    private static final String DEFAULT_API = "https://transit.land/api/v2/rest/feeds";
+    private static final String LEGACY_API = "https://transit.land/api/v1/feeds";
+    private static final String ONESTOP_ID = "onestop_id";
+    private static final String IMPORTED_URL = "imported_url";
 
-    public static final Logger LOG = LoggerFactory.getLogger(TransitLandFeedResource.class);
-
-    private String api;
+    private final String api;
+    private final String apiKey;
 
     public TransitLandFeedResource() {
-        api = DataManager.getConfigPropertyAsText("extensions.transitland.api");
+        this(DataManager.getConfigPropertyAsText("extensions.transitland.api", DEFAULT_API),
+                System.getenv("TRANSITLAND_API_KEY"));
+    }
+
+    TransitLandFeedResource(String api, String apiKey) {
+        this.api = LEGACY_API.equals(api) ? DEFAULT_API : api;
+        this.apiKey = apiKey;
     }
 
     @Override
@@ -44,135 +56,158 @@ public class TransitLandFeedResource implements ExternalFeedResource {
     }
 
     @Override
-    public void importFeedsForProject(Project project, String authHeader) throws IOException, IllegalAccessException {
-        LOG.info("Importing TransitLand feeds");
-        URL url = null;
-        ObjectMapper mapper = new ObjectMapper();
-        int perPage = 10000;
-        int count = 0;
-        int offset;
-        int total = 0;
-        String locationFilter = "";
-        boolean nextPage = true;
-
+    public void importFeedsForProject(Project project, String authHeader) throws IOException {
+        if (apiKey == null || apiKey.isBlank()) {
+            throw new IOException("Set TRANSITLAND_API_KEY on the Data Tools server before synchronizing Transitland.");
+        }
+        URI endpoint = URI.create(api);
+        String query = "spec=gtfs&limit=100";
         if (project.bounds != null) {
-            locationFilter = "&bbox=" + project.bounds.toTransitLandString();
+            query += "&bbox=" + project.bounds.toTransitLandString();
         }
 
-        do {
-            offset = perPage * count;
-            try {
-                url = new URL(api + "?total=true&per_page=" + perPage + "&offset=" + offset + locationFilter);
-            } catch (MalformedURLException ex) {
-                LOG.error("Error constructing TransitLand API URL");
-                throw ex;
+        // Finish reading the catalog before making any database changes.
+        URI page = URI.create(endpoint + (endpoint.getRawQuery() == null ? "?" : "&") + query);
+        Set<URI> visited = new HashSet<>();
+        Map<String, TransitLandFeed> catalog = new LinkedHashMap<>();
+        while (page != null) {
+            if (!visited.add(page)) {
+                throw new IOException("Transitland returned a repeated pagination link.");
+            }
+            TransitLandFeeds result = readPage(page);
+            for (TransitLandFeed feed : result.feeds) {
+                if (feed != null && feed.onestopId != null && !feed.onestopId.isBlank()) {
+                    catalog.putIfAbsent(feed.onestopId, feed);
+                }
             }
 
-            try (CloseableHttpURLConnection closeableCon = new CloseableHttpURLConnection(url)) {
-                HttpURLConnection con = closeableCon.getConnection();
-
-                // optional default is GET
-                con.setRequestMethod("GET");
-
-                //add request header
-                con.setRequestProperty("User-Agent", "User-Agent");
-
-                int responseCode = con.getResponseCode();
-                LOG.info("Sending 'GET' request to URL : " + url);
-                LOG.info("Response Code : " + responseCode);
-
-                StringBuilder response = new StringBuilder();
-                try (BufferedReader in = new BufferedReader(new InputStreamReader(con.getInputStream()))) {
-                    String inputLine;
-
-                    while ((inputLine = in.readLine()) != null) {
-                        response.append(inputLine);
-                    }
-                }
-
-                String json = response.toString();
-                JsonNode node = mapper.readTree(json);
-                total = node.get("meta").get("total").asInt();
-                for (JsonNode feed : node.get("feeds")) {
-                    TransitLandFeed tlFeed = new TransitLandFeed(feed);
-
-                    FeedSource source = null;
-
-                    // Check if a feed source already exists in the project with this id, i.e., a sync
-                    // has already occurred in the past and most feed sources may already exist
-                    for (FeedSource existingSource : project.retrieveProjectFeedSources()) {
-                        ExternalFeedSourceProperty onestopIdProp =
-                                Persistence.externalFeedSourceProperties.getById(constructId(existingSource, this.getResourceType(), "onestop_id"));
-                        if (onestopIdProp != null && onestopIdProp.value.equals(tlFeed.onestop_id)) {
-                            source = existingSource;
-                        }
-                    }
-
-                    String feedName;
-                    feedName = tlFeed.onestop_id;
-
-                    // FIXME: lots of duplicated code here, but I'm not sure if Mongo has an updateOrCreate function.
-                    // Feed source is new, let's store a new one.
-                    if (source == null) {
-                        source = new FeedSource(feedName);
-                        source.projectId = project.id;
-                        source.retrievalMethod = FeedRetrievalMethod.FETCHED_AUTOMATICALLY;
-                        try {
-                            source.url = new URL(tlFeed.url);
-                        } catch (MalformedURLException e) {
-                            throw e;
-                        }
-                        Persistence.feedSources.create(source);
-                        LOG.info("Creating new feed source: {}", source.name);
-                    } else {
-                        // Feed source already existed. Let's just sync it.
-                        URL feedUrl;
-                        source.retrievalMethod = FeedRetrievalMethod.FETCHED_AUTOMATICALLY;
-                        try {
-                            feedUrl = new URL(tlFeed.url);
-                            Persistence.feedSources.updateField(source.id, "url", feedUrl);
-                        } catch (MalformedURLException e) {
-                            throw e;
-                        }
-                        // FIXME: These shouldn't be separate updates.
-                        Persistence.feedSources.updateField(source.id, "name", feedName);
-                        Persistence.feedSources.updateField(source.id, "retrievalMethod", FeedRetrievalMethod.FETCHED_AUTOMATICALLY);
-                        LOG.info("Syncing properties: {}", source.name);
-                    }
-
-                    // create / update the properties
-
-                    for(Field tlField : tlFeed.getClass().getDeclaredFields()) {
-                        String fieldName = tlField.getName();
-                        String fieldValue = tlField.get(tlFeed) != null ? tlField.get(tlFeed).toString() : null;
-
-                        // FIXME
-//                        ExternalFeedSourceProperty.updateOrCreate(source, this.getResourceType(), fieldName, fieldValue);
-                    }
-                }
-            } catch (Exception ex) {
-                LOG.error("Error reading from TransitLand API");
-                throw ex;
+            String next = result.meta == null ? null : result.meta.next;
+            page = next == null || next.isBlank() ? null : page.resolve(next);
+            if (page != null && (!Objects.equals(endpoint.getScheme(), page.getScheme())
+                    || !Objects.equals(endpoint.getAuthority(), page.getAuthority())
+                    || !Objects.equals(endpoint.getPath(), page.getPath()))) {
+                throw new IOException("Transitland returned a pagination link outside the configured feeds endpoint.");
             }
-            count++;
         }
-        // iterate over results until most recent total exceeds total feeds in TransitLand
-        while(offset + perPage < total);
+        applyCatalog(project, catalog);
+    }
 
+    private TransitLandFeeds readPage(URI page) throws IOException {
+        try (CloseableHttpURLConnection handle = new CloseableHttpURLConnection(page.toURL())) {
+            HttpURLConnection connection = handle.getConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(30_000);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("apikey", apiKey.strip());
+            int status = connection.getResponseCode();
+            if (status != HttpURLConnection.HTTP_OK) {
+                throw new IOException("Transitland feeds API returned HTTP " + status + ".");
+            }
+            try (InputStream input = connection.getInputStream()) {
+                TransitLandFeeds result = JsonUtil.objectMapper.readValue(input, TransitLandFeeds.class);
+                if (result == null || result.feeds == null) {
+                    throw new IOException("Transitland response did not contain a feeds array.");
+                }
+                return result;
+            }
+        }
+    }
+
+    // Serialize local writes so concurrent synchronizations see each other's new feeds.
+    private synchronized void applyCatalog(Project project, Map<String, TransitLandFeed> catalog) {
+        Map<String, FeedSource> linked = new HashMap<>();
+        Map<String, FeedSource> byLocalId = new HashMap<>();
+        Set<String> usedUrls = new HashSet<>();
+        for (FeedSource source : project.retrieveProjectFeedSources()) {
+            byLocalId.put(source.id, source);
+            ExternalFeedSourceProperty property = getProperty(source, ONESTOP_ID);
+            if (property != null) {
+                linked.putIfAbsent(property.value, source);
+            }
+            if (source.url != null) {
+                usedUrls.add(source.url.toExternalForm());
+            }
+        }
+
+        for (TransitLandFeed feed : catalog.values()) {
+            URL url = publicStaticUrl(feed);
+            if (url == null) continue;
+            String urlText = url.toExternalForm();
+            // The same local ID on retry recovers an import interrupted before saving its Onestop property.
+            String localId = UUID.nameUUIDFromBytes(
+                    ("TRANSITLAND:" + project.id + ":" + feed.onestopId).getBytes(StandardCharsets.UTF_8)).toString();
+            FeedSource source = linked.get(feed.onestopId);
+            if (source == null) source = byLocalId.get(localId);
+            if (source == null) {
+                // A manually managed feed may already use this URL. Do not adopt or duplicate it.
+                if (usedUrls.contains(urlText)) continue;
+                String name = feed.name == null || feed.name.isBlank() ? feed.onestopId : feed.name;
+                source = new FeedSource(name, project.id, FeedRetrievalMethod.FETCHED_AUTOMATICALLY);
+                source.id = localId;
+                source.url = url;
+                Persistence.feedSources.create(source);
+            }
+            if (getProperty(source, ONESTOP_ID) == null) {
+                saveProperty(source, ONESTOP_ID, feed.onestopId);
+            }
+
+            ExternalFeedSourceProperty importedUrl = getProperty(source, IMPORTED_URL);
+            String currentUrl = source.url == null ? null : source.url.toExternalForm();
+            // Only refresh a source URL when it still matches the last catalog-managed value.
+            if (importedUrl != null && Objects.equals(currentUrl, importedUrl.value) && !urlText.equals(currentUrl)
+                    && !usedUrls.contains(urlText)) {
+                Persistence.feedSources.updateField(source.id, "url", url);
+                currentUrl = urlText;
+            }
+            if (urlText.equals(currentUrl)) {
+                saveProperty(source, IMPORTED_URL, urlText);
+                usedUrls.add(urlText);
+            }
+        }
+        LOG.info("Processed {} Transitland entries for project {}", catalog.size(), project.id);
+    }
+
+    private static URL publicStaticUrl(TransitLandFeed feed) {
+        if (!"GTFS".equalsIgnoreCase(feed.spec) || feed.urls == null || feed.urls.staticCurrent == null
+                || (feed.authorization != null && feed.authorization.type != null && !feed.authorization.type.isBlank())) {
+            return null;
+        }
+        try {
+            URL url = new URL(feed.urls.staticCurrent);
+            if (("https".equals(url.getProtocol()) || "http".equals(url.getProtocol()))
+                    && !url.getHost().isBlank() && url.getUserInfo() == null) {
+                return url;
+            }
+        } catch (MalformedURLException ignored) {
+            // A catalog entry can lack a usable producer URL.
+        }
+        return null;
+    }
+
+    private ExternalFeedSourceProperty getProperty(FeedSource source, String name) {
+        return Persistence.externalFeedSourceProperties.getById(constructId(source, getResourceType(), name));
+    }
+
+    private void saveProperty(FeedSource source, String name, String value) {
+        ExternalFeedSourceProperty existing = getProperty(source, name);
+        if (existing == null) {
+            Persistence.externalFeedSourceProperties.create(
+                    new ExternalFeedSourceProperty(source, getResourceType(), name, value));
+        } else if (!value.equals(existing.value)) {
+            Persistence.externalFeedSourceProperties.updateField(existing.id, "value", value);
+        }
     }
 
     @Override
     public void feedSourceCreated(FeedSource source, String authHeader) {
-
     }
 
     @Override
     public void propertyUpdated(ExternalFeedSourceProperty property, String previousValue, String authHeader) {
-
     }
 
     @Override
     public void feedVersionCreated(FeedVersion feedVersion, String authHeader) {
-
     }
 }
