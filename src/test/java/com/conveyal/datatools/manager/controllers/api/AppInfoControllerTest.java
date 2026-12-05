@@ -9,10 +9,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.Properties;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 public class AppInfoControllerTest extends UnitTest {
     /**
@@ -32,14 +35,21 @@ public class AppInfoControllerTest extends UnitTest {
         String jsonString = given()
             .port(DataManager.PORT)
             .get("/api/manager/public/appinfo")
-        .then()
-            // make sure the repoUrl matches what is found in the pom.xml
-            .body("repoUrl", equalTo("https://github.com/ibi-group/datatools-server.git"))
+            .then()
+            .statusCode(200)
             .extract().response().asString();
 
-        // parse the json and make sure the commit is the length of characters that a commit hash would be
+        Properties buildProperties = new Properties();
+        try (InputStream input = DataManager.class.getClassLoader().getResourceAsStream(".properties")) {
+            assertNotNull(input, "Missing build metadata");
+            buildProperties.load(input);
+        }
+        String expectedRepoUrl = buildProperties.getProperty("repo_url");
+        assertNotNull(expectedRepoUrl, "Missing repo_url in build metadata");
+
         ObjectMapper mapper = new ObjectMapper();
         JsonNode json = mapper.readTree(jsonString);
+        assertThat(json.path("repoUrl").asText(), equalTo(expectedRepoUrl));
         assertThat(json.get("commit").asText().length(), equalTo(40));
     }
 }
