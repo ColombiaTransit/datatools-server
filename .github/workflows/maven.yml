@@ -79,7 +79,15 @@ jobs:
       - name: Setup GTFS+ directory (used during testing)
         run: mkdir /tmp/gtfsplus
       - name: Build with Maven (run unit tests)
-        run: mvn --no-transfer-progress -X package
+        run: |
+          set +e
+          mvn -B --no-transfer-progress package > "$RUNNER_TEMP/maven-diagnostic.log" 2>&1
+          result=$?
+          grep -E '^\[ERROR\]|Tests run:|BUILD (SUCCESS|FAILURE)' "$RUNNER_TEMP/maven-diagnostic.log" | cut -c 1-600 | tail -n 60
+          if [ "$result" -ne 0 ]; then
+            tail -n 50 "$RUNNER_TEMP/maven-diagnostic.log" | cut -c 1-600
+          fi
+          exit "$result"
       - name: Run e2e tests
         if: env.SHOULD_RUN_E2E == 'true'
         run: mvn test
