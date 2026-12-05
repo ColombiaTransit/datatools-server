@@ -68,6 +68,9 @@ extensions:
     # Set TRANSITLAND_API_KEY in the server process environment to enable synchronization.
     enabled: true
     api: https://transit.land/api/v2/rest/feeds
+  mobilitydatabase:
+    # Enable this extension and set MOBILITY_DATABASE_REFRESH_TOKEN on the server to synchronize.
+    enabled: false
   transitfeeds:
-    enabled: true
+    enabled: false
     api: http://api.transitfeeds.com/v1/getFeeds

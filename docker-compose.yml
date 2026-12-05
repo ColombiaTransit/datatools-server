@@ -2,6 +2,8 @@ version: '3.8'
 services:
   datatools-server:
     build: ./
+    environment:
+      MOBILITY_DATABASE_REFRESH_TOKEN: ${MOBILITY_DATABASE_REFRESH_TOKEN:-}
     ports:
       - "4000:4000"
     volumes:

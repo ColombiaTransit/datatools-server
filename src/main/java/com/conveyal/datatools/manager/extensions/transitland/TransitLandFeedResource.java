@@ -3,6 +3,7 @@ package com.conveyal.datatools.manager.extensions.transitland;
 import com.conveyal.datatools.common.utils.CloseableHttpURLConnection;
 import com.conveyal.datatools.manager.DataManager;
 import com.conveyal.datatools.manager.extensions.ExternalFeedResource;
+import com.conveyal.datatools.manager.extensions.mobilitydatabase.MobilityDatabaseFeedResource;
 import com.conveyal.datatools.manager.models.ExternalFeedSourceProperty;
 import com.conveyal.datatools.manager.models.FeedRetrievalMethod;
 import com.conveyal.datatools.manager.models.FeedSource;
@@ -89,7 +90,9 @@ public class TransitLandFeedResource implements ExternalFeedResource {
                 throw new IOException("Transitland returned a pagination link outside the configured feeds endpoint.");
             }
         }
-        applyCatalog(project, catalog);
+        synchronized (Persistence.feedSources) {
+            applyCatalog(project, catalog);
+        }
     }
 
     private TransitLandFeeds readPage(URI page) throws IOException {
@@ -115,16 +118,20 @@ public class TransitLandFeedResource implements ExternalFeedResource {
     }
 
     // Serialize local writes so concurrent synchronizations see each other's new feeds.
-    private synchronized void applyCatalog(Project project, Map<String, TransitLandFeed> catalog) {
+    private void applyCatalog(Project project, Map<String, TransitLandFeed> catalog) {
         Map<String, FeedSource> linked = new HashMap<>();
         Map<String, FeedSource> byLocalId = new HashMap<>();
         Set<String> usedUrls = new HashSet<>();
+        Set<String> mobilityDatabaseOnestopIds = new HashSet<>();
         for (FeedSource source : project.retrieveProjectFeedSources()) {
             byLocalId.put(source.id, source);
             ExternalFeedSourceProperty property = getProperty(source, ONESTOP_ID);
             if (property != null) {
                 linked.putIfAbsent(property.value, source);
             }
+            ExternalFeedSourceProperty mobilityOnestopId = Persistence.externalFeedSourceProperties.getById(
+                    constructId(source, MobilityDatabaseFeedResource.RESOURCE_TYPE, MobilityDatabaseFeedResource.TRANSITLAND_ONESTOP_ID));
+            if (mobilityOnestopId != null) mobilityDatabaseOnestopIds.add(mobilityOnestopId.value);
             if (source.url != null) {
                 usedUrls.add(source.url.toExternalForm());
             }
@@ -141,7 +148,7 @@ public class TransitLandFeedResource implements ExternalFeedResource {
             if (source == null) source = byLocalId.get(localId);
             if (source == null) {
                 // A manually managed feed may already use this URL. Do not adopt or duplicate it.
-                if (usedUrls.contains(urlText)) continue;
+                if (usedUrls.contains(urlText) || mobilityDatabaseOnestopIds.contains(feed.onestopId)) continue;
                 String name = feed.name == null || feed.name.isBlank() ? feed.onestopId : feed.name;
                 source = new FeedSource(name, project.id, FeedRetrievalMethod.FETCHED_AUTOMATICALLY);
                 source.id = localId;
