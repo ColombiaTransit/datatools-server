@@ -92,10 +92,32 @@ public class MobilityDatabaseFeedResource implements ExternalFeedResource {
             }
         }
 
+        if (bounds != null) {
+            int candidates = catalog.size();
+            catalog.values().removeIf(feed -> !overlapsProject(feed, bounds));
+            LOG.info("Kept {} of {} Mobility Database entries within project {} bounds",
+                    catalog.size(), candidates, project.id);
+        }
+
         // Read every page before making any catalog changes.
         synchronized (Persistence.feedSources) {
             applyCatalog(project, catalog);
         }
+    }
+
+    private static boolean overlapsProject(JsonNode feed, Bounds project) {
+        JsonNode bbox = feed.path("latest_dataset").path("bounding_box");
+        if (bbox.isMissingNode() || bbox.isNull()) bbox = feed.path("bounding_box");
+
+        double south = bbox.path("minimum_latitude").asDouble(Double.NaN);
+        double north = bbox.path("maximum_latitude").asDouble(Double.NaN);
+        double west = bbox.path("minimum_longitude").asDouble(Double.NaN);
+        double east = bbox.path("maximum_longitude").asDouble(Double.NaN);
+
+        return south >= -90 && north <= 90 && south <= north
+                && west >= -180 && east <= 180 && west <= east
+                && south <= project.north && north >= project.south
+                && west <= project.east && east >= project.west;
     }
 
     private String getAccessToken() throws IOException {

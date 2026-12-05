@@ -34,6 +34,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MobilityDatabaseFeedResourceTest extends UnitTest {
     private static final String FEEDS = "/v1/gtfs_feeds";
     private static final String ARCHIVE = "https://example.test/first.zip";
+    private static final String LOCAL_BOUNDS =
+            "{\"minimum_latitude\":10.2,\"maximum_latitude\":11.2,"
+                    + "\"minimum_longitude\":-75.8,\"maximum_longitude\":-74.8}";
     private WireMockServer catalog;
     private MobilityDatabaseFeedResource resource;
     private Project project;
@@ -115,6 +118,7 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
                 new ExternalFeedSourceProperty(source, "TRANSITLAND", "onestop_id", "f-test-transit"));
         stubPage(0, "[{\"id\":\"mdb-3358\",\"provider\":\"TransMilenio\","
                 + "\"source_info\":{\"producer_url\":\"https://example.test/different.zip\"},"
+                + "\"bounding_box\":" + LOCAL_BOUNDS + ","
                 + "\"external_ids\":[{\"source\":\"tld\",\"external_id\":\"tld-f-test-transit\"}]}]");
 
         resource.importFeedsForProject(project, null);
@@ -122,6 +126,28 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
         assertEquals(1, project.retrieveProjectFeedSources().size());
         assertEquals(source.id, findByUrl(sourceUrl).id);
         assertEquals("mdb-3358", mobilityId(source));
+    }
+
+    @Test
+    void skipsUnverifiedCatalogMatchesAndContinuesPastAnOutOfAreaPage() throws IOException {
+        String farAwayBounds = "{\"minimum_latitude\":25.9,\"maximum_latitude\":26.1,"
+                + "\"minimum_longitude\":-97.6,\"maximum_longitude\":-97.3}";
+        String wrongLatitudeBounds = "{\"minimum_latitude\":25.9,\"maximum_latitude\":26.1,"
+                + "\"minimum_longitude\":-75.9,\"maximum_longitude\":-75.1}";
+        String outside = feed("mdb-us", "https://example.test/outside.zip", "", false)
+                .replace(LOCAL_BOUNDS, farAwayBounds);
+        stubPage(0, "[" + String.join(",", Collections.nCopies(100, outside)) + "]");
+        String overlapsLongitudeOnly = feed("mdb-other", "https://example.test/other.zip", "", false)
+                .replace(LOCAL_BOUNDS, wrongLatitudeBounds);
+        String missingBounds = feed("mdb-missing", "https://example.test/missing.zip", "", false)
+                .replace(LOCAL_BOUNDS, "null");
+        stubPage(100, "[" + overlapsLongitudeOnly + "," + missingBounds + ","
+                + feed("mdb-local", ARCHIVE, "", false) + "]");
+
+        resource.importFeedsForProject(project, null);
+
+        assertEquals(1, project.retrieveProjectFeedSources().size());
+        assertEquals("mdb-local", mobilityId(findByUrl(ARCHIVE)));
     }
 
     @Test
@@ -160,7 +186,7 @@ class MobilityDatabaseFeedResourceTest extends UnitTest {
     private static String feed(String id, String producer, String archive, boolean unstable) {
         return String.format("{\"id\":\"%s\",\"provider\":\"Catalog feed\","
                         + "\"source_info\":{\"producer_url\":\"%s\",\"is_producer_url_unstable\":%b},"
-                        + "\"latest_dataset\":{\"hosted_url\":\"%s\"}}",
-                id, producer, unstable, archive);
+                        + "\"latest_dataset\":{\"hosted_url\":\"%s\",\"bounding_box\":%s}}",
+                id, producer, unstable, archive, LOCAL_BOUNDS);
     }
 }
