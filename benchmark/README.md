@@ -38,6 +38,11 @@ import can take up to 15 minutes per feed within the overall workflow timeout.
 - Median and p95 of 15 sequential HTTP requests after three warmups. MongoDB
   operations per request come from a separate three-request profiler pass.
   Traced aggregation commands are replayed with `executionStats`.
+- The 50-feed scenario runs again on the same fixtures and server after adding
+  compound indexes on `FeedVersion(feedSourceId, version)` and
+  `FeedVersion(feedSourceId, namespace)`. Compare `50-feeds` with
+  `50-feeds-indexed` within the same build. The experiment removes its indexes
+  before the import measurements.
 - Import upload acknowledgment, elapsed time to observed job completion,
   the duration reported by the job, and peak server RSS sampled during polling.
 

@@ -256,6 +256,20 @@ def run_version(role, feeds, mongo, workspace):
                 route = "secure/feedsourceSummaries?" + urlencode({"projectId": project_id})
                 rows.append(measure(db, route, count, output, f"{count}-feeds", True))
 
+            # Compare the same 50-feed project on this running server, changing only the indexes.
+            feed_versions = db.FeedVersion
+            index_names = [
+                feed_versions.create_index([("feedSourceId", 1), ("version", -1)]),
+                feed_versions.create_index([("feedSourceId", 1), ("namespace", 1)]),
+            ]
+            try:
+                write_json(output / "feed-version-indexes-experiment.json", list(feed_versions.list_indexes()))
+                indexed_route = "secure/feedsourceSummaries?" + urlencode({"projectId": "project-with-50-feeds"})
+                rows.append(measure(db, indexed_route, 50, output, "50-feeds-indexed", True))
+            finally:
+                for index_name in index_names:
+                    feed_versions.drop_index(index_name)
+
             write_json(output / "api.json", rows)
             write_json(output / "mongo-indexes.json", {
                 name: list(db[name].list_indexes()) for name in ("Project", "FeedSource", "FeedVersion", "Label", "Note")
