@@ -91,7 +91,7 @@ def measure(db, route, expected, output, scenario, capture_plans=False):
         if route == "secure/project" and any(row.get("feedSourceCount") != 10 for row in rows):
             raise RuntimeError(f"{scenario}: incorrect feed counts")
         if route != "secure/project" and any(
-            (row.get("latestVersion") or {}).get("version") != VERSIONS_PER_FEED for row in rows
+            (row.get("latestVersion") or {}).get("id") != f"{row['id']}-v{VERSIONS_PER_FEED}" for row in rows
         ):
             raise RuntimeError(f"{scenario}: incorrect latest feed versions")
 
@@ -314,7 +314,8 @@ def main():
         roles = ["baseline", "candidate"] if Path("baseline/pom.xml").exists() else ["candidate"]
         for role in roles:
             results[role] = run_version(role, feeds, mongo, workspace)
-            write_summary(results)
+        write_summary(results)
+        print((RESULTS / "summary.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
