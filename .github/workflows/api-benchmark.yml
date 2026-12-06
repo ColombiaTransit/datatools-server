@@ -52,15 +52,15 @@ jobs:
       - name: Build candidate
         working-directory: candidate
         run: mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
-      - name: Measure Datatools
+      - name: Profile Bogotá import with JFR
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           BENCHMARK_FEEDS: '[{"name":"Bogotá (pfaedle)","url":"https://github.com/ColombiaTransit/gtfs-bogota/releases/download/latest/latest_gtfs_pfaedle.zip","sha256":"db83c64dd102105e3a52bab42be2654759c4cd1c6c8fe13b970aab59d8397a61"}]'
-        run: python candidate/benchmark/postgres_import.py --postgres-container "$POSTGRES_CONTAINER"
+        run: python candidate/benchmark/postgres_import.py --postgres-container "$POSTGRES_CONTAINER" --profile
       - name: Upload benchmark results and server logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: datatools-bogota-postgres-import
+          name: datatools-bogota-postgres-jfr
           path: benchmark-results/
           if-no-files-found: ignore
