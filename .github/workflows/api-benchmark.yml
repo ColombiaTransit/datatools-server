@@ -1,8 +1,8 @@
-name: Datatools Bogotá import benchmark
+name: Bogotá PostgreSQL import benchmark
 
 on:
   push:
-    branches: [perf/bogota-large-import]
+    branches: [perf/bogota-postgres-import]
 
 permissions:
   contents: read
@@ -10,7 +10,7 @@ permissions:
 jobs:
   benchmark:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
     services:
       mongo:
         image: mongo:8.0
@@ -52,19 +52,15 @@ jobs:
       - name: Build candidate
         working-directory: candidate
         run: mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
-      - name: Prepare disposable PostgreSQL databases
-        env:
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          docker exec "$POSTGRES_CONTAINER" createdb -U postgres perf_candidate
       - name: Measure Datatools
         env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           BENCHMARK_FEEDS: '[{"name":"Bogotá (pfaedle)","url":"https://github.com/ColombiaTransit/gtfs-bogota/releases/download/latest/latest_gtfs_pfaedle.zip","sha256":"db83c64dd102105e3a52bab42be2654759c4cd1c6c8fe13b970aab59d8397a61"}]'
-        run: python candidate/benchmark/run.py
+        run: python candidate/benchmark/postgres_import.py --postgres-container "$POSTGRES_CONTAINER"
       - name: Upload benchmark results and server logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: datatools-bogota-import-benchmark
+          name: datatools-bogota-postgres-import
           path: benchmark-results/
           if-no-files-found: ignore
