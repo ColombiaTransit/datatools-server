@@ -4,7 +4,7 @@ Run **Datatools API benchmark** from the repository's Actions tab. The selected
 workflow ref supplies the candidate. Set `baseline_ref` to an optional branch,
 tag or commit from the same repository to run both builds on the same runner.
 The summary records both commit IDs. Pull requests that change the benchmark
-also run the candidate without optional feed downloads.
+compare the head with the PR base commit and use the bundled GTFS fixture.
 
 The workflow starts disposable MongoDB 8.0 and PostgreSQL 17 service containers
 and runs the Java 21 server locally. It uses Datatools' disabled-auth test mode

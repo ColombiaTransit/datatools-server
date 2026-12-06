@@ -49,9 +49,9 @@ jobs:
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@v6
-        if: inputs.baseline_ref != ''
+        if: github.event_name == 'pull_request' || inputs.baseline_ref != ''
         with:
-          ref: ${{ inputs.baseline_ref }}
+          ref: ${{ inputs.baseline_ref || github.event.pull_request.base.sha }}
           path: baseline
           persist-credentials: false
       - uses: actions/setup-java@v5
@@ -69,7 +69,7 @@ jobs:
         working-directory: candidate
         run: mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
       - name: Build baseline
-        if: inputs.baseline_ref != ''
+        if: github.event_name == 'pull_request' || inputs.baseline_ref != ''
         working-directory: baseline
         run: mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
       - name: Prepare disposable PostgreSQL databases
