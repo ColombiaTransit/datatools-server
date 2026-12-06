@@ -1,0 +1,91 @@
+name: Datatools API benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: Optional branch, tag or commit from this repository to compare
+        type: string
+      feeds:
+        description: Optional JSON array of feeds with name, url and sha256
+        type: string
+  pull_request:
+    paths:
+      - '.github/workflows/api-benchmark.yml'
+      - 'benchmark/**'
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      mongo:
+        image: mongo:8.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: benchmark
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        if: inputs.baseline_ref != ''
+        with:
+          ref: ${{ inputs.baseline_ref }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: candidate/pom.xml
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install benchmark dependencies
+        run: python -m pip install pymongo==4.15.5
+      - name: Build candidate
+        working-directory: candidate
+        run: mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
+      - name: Build baseline
+        if: inputs.baseline_ref != ''
+        working-directory: baseline
+        run: mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
+      - name: Prepare disposable PostgreSQL databases
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres perf_candidate
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres perf_baseline
+      - name: Measure Datatools
+        env:
+          BENCHMARK_FEEDS: ${{ inputs.feeds }}
+        run: python candidate/benchmark/run.py
+      - name: Upload benchmark results and server logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: datatools-api-benchmark
+          path: benchmark-results/
+          if-no-files-found: ignore
