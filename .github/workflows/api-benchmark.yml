@@ -51,7 +51,20 @@ jobs:
         run: python -m pip install pymongo==4.15.5
       - name: Build candidate
         working-directory: candidate
-        run: mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
+        run: |
+          settings="$RUNNER_TEMP/benchmark-maven-settings.xml"
+          cat > "$settings" <<'MAVEN_SETTINGS'
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+            <mirrors>
+              <mirror>
+                <id>central</id>
+                <mirrorOf>central2</mirrorOf>
+                <url>https://repo.maven.apache.org/maven2</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          MAVEN_SETTINGS
+          mvn --settings "$settings" --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
       - name: Profile Bogotá import with JFR
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
