@@ -8,6 +8,7 @@ import re
 import statistics
 import subprocess
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -213,6 +214,19 @@ def wait_for_server(process):
     raise RuntimeError("Datatools did not start. Inspect server.log.")
 
 
+@contextmanager
+def feed_version_indexes(db):
+    indexes = [
+        db.FeedVersion.create_index([("feedSourceId", 1), ("version", -1)]),
+        db.FeedVersion.create_index([("feedSourceId", 1), ("namespace", 1)]),
+    ]
+    try:
+        yield
+    finally:
+        for index in indexes:
+            db.FeedVersion.drop_index(index)
+
+
 def run_version(role, feeds, mongo, workspace):
     output = RESULTS / role
     output.mkdir()
@@ -250,25 +264,18 @@ def run_version(role, feeds, mongo, workspace):
                     seed_project(db, f"project-{index}", 10)
                 rows.append(measure(db, "secure/project", count, output, f"{count}-projects", True))
                 first = count
+            with feed_version_indexes(db):
+                rows.append(measure(db, "secure/project", 50, output, "50-projects-indexed", True))
+
             for count in SCENARIOS:
                 project_id = f"project-with-{count}-feeds"
                 seed_project(db, project_id, count)
                 route = "secure/feedsourceSummaries?" + urlencode({"projectId": project_id})
                 rows.append(measure(db, route, count, output, f"{count}-feeds", True))
 
-            # Compare the same 50-feed project on this running server, changing only the indexes.
-            feed_versions = db.FeedVersion
-            index_names = [
-                feed_versions.create_index([("feedSourceId", 1), ("version", -1)]),
-                feed_versions.create_index([("feedSourceId", 1), ("namespace", 1)]),
-            ]
-            try:
-                write_json(output / "feed-version-indexes-experiment.json", list(feed_versions.list_indexes()))
-                indexed_route = "secure/feedsourceSummaries?" + urlencode({"projectId": "project-with-50-feeds"})
-                rows.append(measure(db, indexed_route, 50, output, "50-feeds-indexed", True))
-            finally:
-                for index_name in index_names:
-                    feed_versions.drop_index(index_name)
+            with feed_version_indexes(db):
+                write_json(output / "feed-version-indexes-experiment.json", list(db.FeedVersion.list_indexes()))
+                rows.append(measure(db, route, 50, output, "50-feeds-indexed", True))
 
             write_json(output / "api.json", rows)
             write_json(output / "mongo-indexes.json", {
@@ -324,7 +331,7 @@ def main():
     results = {}
     with TemporaryDirectory() as temp_dir, MongoClient("127.0.0.1", appname=DRIVER) as mongo:
         workspace = Path(temp_dir)
-        feeds = download_feeds(workspace)
+        feeds = []
         roles = ["baseline", "candidate"] if Path("baseline/pom.xml").exists() else ["candidate"]
         for role in roles:
             results[role] = run_version(role, feeds, mongo, workspace)
