@@ -237,14 +237,16 @@ def run_version(role, feeds, mongo, workspace):
     (jar,) = checkout.glob("target/dt-*.jar")
     app_env = work / "env.yml"
     app_env.write_text(json.dumps({
-        "DISABLE_AUTH": True, "MONGO_HOST": "127.0.0.1", "MONGO_DB_NAME": db.name,
+        "DISABLE_AUTH": True, "AUTH0_CLIENT_ID": "benchmark-local",
+        "MONGO_HOST": "127.0.0.1", "MONGO_DB_NAME": db.name,
         "GTFS_DATABASE_URL": f"jdbc:postgresql://127.0.0.1/{db.name}",
         "GTFS_DATABASE_USER": "postgres", "GTFS_DATABASE_PASSWORD": "benchmark",
     }), encoding="utf-8")
     config = work / "server.yml"
     config.write_text(json.dumps({
         "application": {
-            "port": 4000, "client_assets_url": "http://127.0.0.1",
+            "port": 4000, "public_url": "http://127.0.0.1:4000",
+            "client_assets_url": "http://127.0.0.1",
             "shortcut_icon_url": "/favicon.ico", "notifications_enabled": False,
             "data": {"gtfs": str(work / "gtfs"), "use_s3_storage": False},
         },
